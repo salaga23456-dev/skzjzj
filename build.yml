@@ -1,0 +1,56 @@
+name: Build RPK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Найти проект
+        id: p
+        run: |
+          if [ -f package.json ]; then d=.
+          else
+            z=$(find . -maxdepth 2 -name "*.zip" -not -path "./node_modules/*" | head -1)
+            if [ -n "$z" ]; then
+              unzip -q -o "$z" -d _unz
+              d=$(dirname "$(find _unz -name package.json -not -path '*/node_modules/*' | head -1)")
+            else
+              d=$(dirname "$(find . -maxdepth 2 -name package.json -not -path '*/node_modules/*' | head -1)")
+            fi
+          fi
+          if [ ! -f "$d/package.json" ]; then echo "package.json не найден"; exit 1; fi
+          echo "dir=$d" >> "$GITHUB_OUTPUT"
+      - name: Ключи подписи (если нет папки sign)
+        working-directory: ${{ steps.p.outputs.dir }}
+        run: |
+          for m in debug release; do
+            if [ ! -f sign/$m/private.pem ]; then
+              mkdir -p sign/$m
+              openssl req -newkey rsa:2048 -nodes -keyout sign/$m/private.pem -x509 -days 3650 -out sign/$m/certificate.pem -subj "/CN=dino-band9"
+            fi
+          done
+      - name: Установка
+        working-directory: ${{ steps.p.outputs.dir }}
+        run: npm install
+      - name: Сборка debug
+        working-directory: ${{ steps.p.outputs.dir }}
+        run: npm run build
+      - name: Сборка release (необязательная)
+        continue-on-error: true
+        working-directory: ${{ steps.p.outputs.dir }}
+        run: npm run release
+      - name: Собрать все .rpk в одну папку
+        run: |
+          mkdir -p out
+          find "${{ steps.p.outputs.dir }}" -name "*.rpk" -not -path "*/node_modules/*" -exec cp {} out/ \;
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dino-band9-rpk
+          path: out/*.rpk
+          if-no-files-found: error
